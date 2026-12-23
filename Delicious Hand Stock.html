@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Delicious Hand Stock</title>
+<meta name="claude:search" content="Delicious Hand Stock is a stock and daily expense manager for a food business. Add items, record stock bought and used, see low stock, check each day's spending and send reports on WhatsApp.">
+<style>
+:root{--bg:#f6f4ef;--card:#fff;--ink:#1d241f;--mute:#667067;--line:#e2ded4;--brand:#14532d;--accent:#d97706;--bad:#b91c1c;--wa:#128c4b}
+@media(prefers-color-scheme:dark){:root{--bg:#121613;--card:#1b211d;--ink:#eef2ee;--mute:#9aa69d;--line:#2d362f;--brand:#1f6b3d;--bad:#f87171}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif;padding-bottom:90px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:var(--brand);color:#fff;padding:18px 16px}
+header h1{margin:0;font-size:22px}header p{margin:2px 0 0;opacity:.85;font-size:13px}
+main{max-width:860px;margin:auto;padding:12px}
+nav{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px}
+button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:9px 14px;cursor:pointer;white-space:nowrap;text-decoration:none;display:inline-block}
+.pri{background:var(--brand);border-color:var(--brand);color:#fff}
+.wa{background:var(--wa);border-color:var(--wa);color:#fff}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:12px}
+.stats div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+.stats b{display:block;font-size:22px}.stats span{color:var(--mute);font-size:12px}
+input,select,textarea{font:inherit;width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+label{display:block;font-size:12px;color:var(--mute);margin-top:8px}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.row:last-child{border:0}.row small{display:block;color:var(--mute)}
+.low{color:var(--bad);font-weight:700}
+.acts{display:flex;gap:6px;flex-wrap:wrap}.acts button{padding:6px 10px}
+h2{font-size:17px;margin:0 0 8px}
+</style>
+<header><h1>🍽️ Delicious Hand Stock</h1><p>Stock, usage and daily expense manager · <span id="mode">Loading…</span></p></header>
+<main>
+<nav id="nav"></nav>
+<div id="view" class="card">Loading your stock…</div>
+</main>
+
+<style>
+.float{position:fixed;right:14px;bottom:16px;border-radius:30px;box-shadow:0 4px 14px #0005}
+.ov{position:fixed;inset:0;background:#0008;display:none;align-items:center;justify-content:center;padding:14px;z-index:5}
+.ov.on{display:flex}
+.box{background:var(--card);border-radius:16px;padding:18px;width:100%;max-width:400px;max-height:90vh;overflow:auto}
+.box .acts{margin-top:14px;justify-content:flex-end}
+#toast{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:#111;color:#fff;padding:9px 14px;border-radius:10px;display:none;z-index:9}
+</style>
+<button class="wa float" data-a="msg">💬 WhatsApp</button>
+<div class="ov" id="ov"><div class="box" id="box"></div></div>
+<div id="toast"></div>
+
+<script>
+const PHONE="918298163291";
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const rs=n=>"₹"+Number(n||0).toLocaleString("en-IN",{maximumFractionDigits:2});
+const num=n=>Math.round(n*100)/100;
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const wa=t=>`https://wa.me/${PHONE}?text=${encodeURIComponent(t)}`;
+const CATS=["Disposables","Kitchen","Groceries","Vegetables","Dairy","Drinks","Cleaning","Gas & Fuel","Other"];
+const UNITS=["pcs","packet","kg","g","litre","box","dozen","cylinder"];
+const TABS=[["home","Dashboard"],["stock","Stock"],["daily","Daily Expense"],["history","History"]];
+let tab="home",day=today(),search="",items={},moves={},db=null,ready=false,dl=null;
+
+function toast(t){const e=$("#toast");e.textContent=t;e.style.display="block";setTimeout(()=>e.style.display="none",2600)}
+function local(){try{const d=JSON.parse(localStorage.getItem("dhstock")||"{}");items=d.items||{};moves=d.moves||{}}catch(e){}}
+async function save(col,id,val){
+  const store=col==="items"?items:moves, old=store[id];
+  if(val)store[id]=val;else delete store[id];
+  try{
+    if(db){const r=db.doc(col+"/"+id);val?await r.set(val):await r.delete()}
+    else localStorage.setItem("dhstock",JSON.stringify({items,moves}));
+    render();return true;
+  }catch(e){if(old)store[id]=old;else delete store[id];render();toast("Not saved. Please try again.");return false}
+}
+const list=()=>Object.values(items).sort((a,b)=>a.name.localeCompare(b.name));
+const logs=()=>Object.values(moves).sort((a,b)=>b.date.localeCompare(a.date)||b.at-a.at);
+const lows=()=>list().filter(i=>i.qty<=i.min);
+const spent=f=>logs().filter(f).reduce((s,m)=>s+(m.amount||0),0);
+
+function report(d){
+  const L=logs().filter(m=>m.date===d), part=t=>L.filter(m=>m.type===t);
+  let t=`*Delicious Hand Stock – ${d}*\nTotal expense: ${rs(spent(m=>m.date===d))}`;
+  if(part("buy").length)t+="\n\n*Purchased*\n"+part("buy").map(m=>`• ${m.name}: ${m.qty} ${m.unit} – ${rs(m.amount)}`).join("\n");
+  if(part("use").length)t+="\n\n*Used*\n"+part("use").map(m=>`• ${m.name}: ${m.qty} ${m.unit}`).join("\n");
+  if(part("exp").length)t+="\n\n*Other expenses*\n"+part("exp").map(m=>`• ${m.name}: ${rs(m.amount)}`).join("\n");
+  if(lows().length)t+="\n\n"+lowText();
+  return t;
+}
+const lowText=()=>"⚠️ *Low stock – please buy*\n"+lows().map(i=>`• ${i.name}: ${i.qty} ${i.unit} left`).join("\n");
+
+const logRow=m=>`<div class="row"><div><b>${esc(m.name)}</b><small>${esc(m.date)} · ${m.type==="buy"?"Purchased":m.type==="use"?"Used":"Expense"}${m.type!=="exp"?" · "+esc(m.qty)+" "+esc(m.unit):""}${m.note?" · "+esc(m.note):""}</small></div><div class="acts"><b>${m.type==="use"?"":rs(m.amount)}</b><button data-a="delm" data-id="${esc(m.id)}" aria-label="Delete entry">✕</button></div></div>`;
+
+function stockRows(){
+  const l=list().filter(i=>(i.name+" "+i.cat).toLowerCase().includes(search.toLowerCase()));
+  return l.map(i=>`<div class="row"><div><b>${esc(i.name)}</b><small>${esc(i.cat)} · <span class="${i.qty<=i.min?"low":""}">${esc(i.qty)} ${esc(i.unit)} left${i.qty<=i.min?" (LOW)":""}</span> · ${rs(i.price)}/${esc(i.unit)}</small></div><div class="acts">${["buy:+ Buy","use:− Use","item:Edit","deli:✕"].map(x=>{const[a,n]=x.split(":");return`<button data-a="${a}" data-id="${esc(i.id)}">${n}</button>`}).join("")}</div></div>`).join("")||"<p>No items found.</p>";
+}
+function render(){
+  if(!ready)return;
+  $("#nav").innerHTML=TABS.map(([k,n])=>`<button class="${tab===k?"pri":""}" data-a="tab" data-id="${k}">${n}</button>`).join("");
+  const v=$("#view");
+  if(tab==="home"){
+    const m=today().slice(0,7);
+    v.innerHTML=`<div class="stats"><div><span>Today's expense</span><b>${rs(spent(x=>x.date===today()))}</b></div><div><span>This month</span><b>${rs(spent(x=>x.date.startsWith(m)))}</b></div><div><span>Stock value</span><b>${rs(list().reduce((s,i)=>s+i.qty*i.price,0))}</b></div><div><span>Low stock items</span><b class="${lows().length?"low":""}">${lows().length}</b></div></div>
+    <div class="acts"><button class="pri" data-a="item">+ New item</button><button data-a="exp">+ Other expense</button><a class="btn wa" target="_blank" rel="noopener" href="${wa(report(today()))}">Send today's report</a></div>
+    <h2 style="margin-top:16px">Low stock</h2>${lows().map(i=>`<div class="row"><div><b>${esc(i.name)}</b><small class="low">${esc(i.qty)} ${esc(i.unit)} left</small></div><button data-a="buy" data-id="${esc(i.id)}">+ Buy</button></div>`).join("")||"<p>All stock levels are fine.</p>"}
+    ${lows().length?`<a class="btn wa" target="_blank" rel="noopener" href="${wa(lowText())}">Send low stock alert</a>`:""}
+    ${list().length?"":`<p>Your stock is empty.</p><button class="pri" data-a="starter">Add common items (plates, filters, straws…)</button>`}`;
+  }else if(tab==="stock"){
+    v.innerHTML=`<div class="acts"><button class="pri" data-a="item">+ New item</button></div><label for="q">Search</label><input id="q" value="${esc(search)}" placeholder="Plate, straw, oil…"><div id="rows">${stockRows()}</div>`;
+    $("#q").oninput=e=>{search=e.target.value;$("#rows").innerHTML=stockRows()};
+  }else if(tab==="daily"){
+    const L=logs().filter(m=>m.date===day);
+    v.innerHTML=`<label for="d">Choose date</label><input type="date" id="d" value="${day}"><div class="stats" style="margin-top:12px"><div><span>Stock purchase</span><b>${rs(spent(m=>m.date===day&&m.type==="buy"))}</b></div><div><span>Other expense</span><b>${rs(spent(m=>m.date===day&&m.type==="exp"))}</b></div><div><span>Total</span><b>${rs(spent(m=>m.date===day))}</b></div></div><div class="acts"><button data-a="exp">+ Other expense</button><a class="btn wa" target="_blank" rel="noopener" href="${wa(report(day))}">Send on WhatsApp</a></div>${L.map(logRow).join("")||"<p>No entries on this date.</p>"}`;
+    $("#d").onchange=e=>{day=e.target.value||today();render()};
+  }else{
+    const days=[...new Set(logs().map(m=>m.date))];
+    v.innerHTML=`<h2>Expense by day</h2>${days.map(d=>`<div class="row"><button data-a="day" data-id="${esc(d)}">${esc(d)}</button><b>${rs(spent(m=>m.date===d))}</b></div>`).join("")||"<p>No records yet.</p>"}<div class="acts" style="margin-top:12px"><button data-a="csv">Download records (Excel CSV)</button></div>`;
+  }
+}
+
+const field=(id,label,val="",type="text",extra="")=>`<label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(val)}" ${type==="number"?'min="0" step="any" inputmode="decimal"':""} ${extra}>`;
+const sel=(id,label,opts,val)=>`<label for="${id}">${label}</label><select id="${id}">${opts.map(o=>`<option ${o===val?"selected":""}>${o}</option>`).join("")}</select>`;
+function popup(title,body,ok,fn){
+  $("#box").innerHTML=`<h2>${title}</h2>${body}<div class="acts"><button data-a="close">Cancel</button><button class="pri" id="ok">${ok}</button></div>`;
+  $("#ov").classList.add("on");
+  $("#ok").onclick=async()=>{const b=$("#ok");b.disabled=true;if(await fn()===false)b.disabled=false};
+}
+const close=()=>$("#ov").classList.remove("on");
+function sent(title,text){
+  $("#box").innerHTML=`<h2>${esc(title)}</h2><p>Send this update to your WhatsApp?</p><div class="acts"><button data-a="close">Not now</button><a class="btn wa" target="_blank" rel="noopener" href="${wa(text)}">Open WhatsApp</a></div>`;
+  $("#ov").classList.add("on");
+}
+
+function itemForm(i={}){
+  popup(i.id?"Edit item":"New stock item",
+    field("n","Item name",i.name)+sel("c","Category",CATS,i.cat)+sel("u","Unit",UNITS,i.unit)+field("qt","Quantity in stock now",i.qty??0,"number")+field("mn","Alert when quantity is at or below",i.min??5,"number")+field("p","Price per unit (₹)",i.price??0,"number"),
+    "Save",async()=>{
+      const name=$("#n").value.trim();if(!name){toast("Enter the item name");return false}
+      const id=i.id||uid();
+      if(!await save("items",id,{id,name,cat:$("#c").value,unit:$("#u").value,qty:+$("#qt").value||0,min:+$("#mn").value||0,price:+$("#p").value||0}))return false;
+      close();
+    });
+}
+function moveForm(type,i){
+  const buy=type==="buy";
+  popup(`${buy?"Buy":"Use"}: ${esc(i.name)}`,
+    field("qt",`Quantity (${esc(i.unit)})`,"","number")+(buy?field("am","Total amount paid (₹)","","number"):"")+field("dt","Date",today(),"date")+field("nt",buy?"Supplier / note":"Used for / note"),
+    "Save",async()=>{
+      const q=+$("#qt").value,cur=items[i.id];
+      if(!(q>0)){toast("Enter a quantity");return false}
+      if(!buy&&q>cur.qty){toast(`Only ${cur.qty} ${cur.unit} in stock`);return false}
+      const amt=buy?($("#am").value===""?num(q*cur.price):+$("#am").value):0;
+      const id=uid(),next={...cur,qty:num(cur.qty+(buy?q:-q)),price:buy&&amt>0?num(amt/q):cur.price};
+      if(!await save("moves",id,{id,type,itemId:i.id,name:cur.name,unit:cur.unit,qty:q,amount:amt,date:$("#dt").value||today(),note:$("#nt").value.trim(),at:Date.now()}))return false;
+      if(!await save("items",i.id,next)){await save("moves",id);return false}
+      if(!buy&&next.qty<=next.min)sent("⚠️ Low stock: "+next.name,lowText());
+      else sent("Saved ✓",`*Delicious Hand Stock*\n${buy?"Purchased":"Used"}: ${cur.name} – ${q} ${cur.unit}${buy?"\nAmount: "+rs(amt):""}\nNow in stock: ${next.qty} ${cur.unit}`);
+    });
+}
+function expForm(){
+  popup("Other expense",field("n","What was it for? (gas, rent, salary…)")+field("am","Amount (₹)","","number")+field("dt","Date",tab==="daily"?day:today(),"date"),"Save",async()=>{
+    const name=$("#n").value.trim(),amount=+$("#am").value,id=uid();
+    if(!name||!(amount>0)){toast("Enter name and amount");return false}
+    if(!await save("moves",id,{id,type:"exp",name,amount,date:$("#dt").value||today(),at:Date.now()}))return false;
+    sent("Expense saved ✓",`*Delicious Hand Stock*\nExpense: ${name} – ${rs(amount)}`);
+  });
+}
+async function csv(){
+  const q=s=>{s=String(s??"");if(/^[=+\-@]/.test(s))s="'"+s;return`"${s.replace(/"/g,'""')}"`};
+  const data="\ufeff"+[["Date","Type","Name","Qty","Unit","Amount","Note"],...logs().map(m=>[m.date,m.type,m.name,m.qty,m.unit,m.amount,m.note])].map(r=>r.map(q).join(",")).join("\n");
+  try{
+    if(dl)await dl.save({filename:"delicious-hand-stock.csv",data});
+    else{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([data],{type:"text/csv"}));a.download="delicious-hand-stock.csv";a.click()}
+  }catch(e){toast("Download not completed")}
+}
+
+document.addEventListener("click",async e=>{
+  const b=e.target.closest("[data-a]");if(!b)return;
+  const a=b.dataset.a,id=b.dataset.id;
+  if(a==="close")return close();
+  if(a==="msg")return popup("Send a message",field("n","Your name")+`<label for="t">Message</label><textarea id="t" rows="4"></textarea>`,"Continue",async()=>{
+    const t=$("#t").value.trim();if(!t){toast("Write a message");return false}
+    sent("Message ready",`*Delicious Hand Stock*\nFrom: ${$("#n").value.trim()||"Staff"}\n${t}`);});
+  if(!ready)return toast("Still loading…");
+  if(a==="tab"){tab=id;render()}
+  if(a==="day"){day=id;tab="daily";render()}
+  if(a==="item")itemForm(items[id]);
+  if(a==="buy"||a==="use")moveForm(a,items[id]);
+  if(a==="exp")expForm();
+  if(a==="csv")csv();
+  if(a==="deli")popup("Delete item?",`<p>${esc(items[id].name)} will be removed. Old records stay.</p>`,"Delete",async()=>{if(!await save("items",id))return false;close()});
+  if(a==="delm")popup("Delete this entry?","<p>The stock quantity will be corrected too.</p>","Delete",async()=>{
+    const m=moves[id],i=items[m.itemId];
+    if(!await save("moves",id))return false;
+    if(i&&!await save("items",i.id,{...i,qty:Math.max(0,num(i.qty+(m.type==="use"?m.qty:-m.qty)))})){await save("moves",id,m);return false}
+    close();
+  });
+  if(a==="starter"){
+    b.disabled=true;
+    const S=[["Plates","Disposables","pcs",50],["Filter paper","Kitchen","packet",2],["Straws","Disposables","packet",3],["Spoons","Disposables","pcs",50],["Cups","Disposables","pcs",50],["Tissue paper","Disposables","packet",5],["Food containers","Disposables","pcs",30],["Rice","Groceries","kg",10],["Cooking oil","Groceries","litre",5],["Gas cylinder","Gas & Fuel","cylinder",1]];
+    for(const[name,cat,unit,min]of S){const k=uid();if(!await save("items",k,{id:k,name,cat,unit,qty:0,min,price:0}))break}
+  }
+});
+
+function start(label){ready=true;$("#mode").textContent=label;render()}
+async function init(){
+  if(!window.claude?.use){local();return start("Saved on this device")}
+  claude.use("downloads").then(d=>dl=d,()=>{});
+  try{db=await claude.use("db")}catch(e){}
+  if(!db){local();return start("Saved on this device")}
+  const got={};
+  const fail=()=>{if(!ready)$("#view").textContent="Could not load your stock. Please reopen the page."};
+  setTimeout(fail,10000);
+  for(const col of["items","moves"])db.collection(col).onSnapshot(s=>{
+    const o={};s.docs.forEach(d=>o[d.id]=d.data());
+    if(col==="items")items=o;else moves=o;
+    got[col]=1;
+    if(got.items&&got.moves){if(ready)render();else start("Saved online")}
+  },fail);
+}
+init();
+</script>
+</body>
+</html>
